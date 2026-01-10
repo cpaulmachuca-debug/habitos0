@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tracker de Hábitos — HTML Puro</title>
+<style>
+  :root{
+    --bg:#0f0f12; --panel:#17181d; --soft:#20222a; --text:#e8e8ee; --muted:#a7abb8;
+    --brand:#ff7a00; --ok:#22c55e; --danger:#ef4444; --focus:#3b82f6;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial;
+       color:var(--text); background:linear-gradient(180deg,#0c0c10 0%, #14151a 100%);}
+  .app{display:grid; grid-template-columns: 320px 1fr; gap:18px; padding:18px; max-width:1400px; margin:auto}
+  @media (max-width: 980px){ .app{grid-template-columns:1fr} }
+  .card{background:var(--panel); border:1px solid #23252f; border-radius:var(--radius); box-shadow:0 8px 24px rgba(0,0,0,.25)}
+  .side{padding:16px}
+  .title{margin:0 0 8px; font-weight:700; font-size:18px}
+  .row{display:flex; gap:8px; align-items:center}
+  .stack{display:flex; flex-direction:column; gap:10px}
+  .muted{color:var(--muted); font-size:13px}
+  input[type="text"], input[type="date"], input[type="month"], input[type="number"], input[type="file"], select{
+    background:var(--soft); border:1px solid #2a2d37; border-radius:10px; color:var(--text);
+    padding:10px 12px; outline:none; width:100%;
+  }
+  input[type="text"]:focus, input[type="date"]:focus, input[type="month"]:focus, input[type="number"]:focus, select:focus{
+    border-color:var(--focus); box-shadow:0 0 0 3px rgba(59,130,246,.15)
+  }
+  button{
+    background:#22242e; border:1px solid #2b2f3a; color:var(--text); padding:10px 12px;
+    border-radius:10px; cursor:pointer
+  }
+  button.primary{ background:linear-gradient(135deg, var(--brand), #ff9a3d); border-color:#ff9a3d; color:black; font-weight:700 }
+  button.ok{ background:linear-gradient(135deg, var(--ok), #48e58a); border-color:#48e58a; color:black; font-weight:700 }
+  button.danger{ background:linear-gradient(135deg, var(--danger), #ff6b6b); border-color:#ff6b6b; color:white; font-weight:700 }
+  button.ghost{ background:transparent; border-color:#343746; color:var(--muted) }
+  button:disabled{opacity:.6; cursor:not-allowed}
+  .habits{display:flex; flex-direction:column; gap:8px; margin-top:8px; max-height:46vh; overflow:auto; padding-right:6px}
+  .habit-item{display:flex; align-items:center; justify-content:space-between; gap:10px; background:var(--soft);
+              border:1px solid #2b2f37; border-radius:10px; padding:10px}
+  .habit-left{display:flex; align-items:center; gap:10px; min-width:0}
+  .swatch{width:18px; height:18px; border-radius:5px; border:1px solid #0004}
+  .habit-name{font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .habit-actions{display:flex; gap:6px}
+  .content{padding:16px; display:grid; grid-template-rows:auto auto 1fr}
+  .tabs{display:flex; gap:8px; flex-wrap:wrap}
+  .tab{padding:10px 12px; border-radius:999px; border:1px solid #2b2f37; background:#1a1c23; cursor:pointer; color:var(--muted)}
+  .tab.active{background:linear-gradient(135deg,#272a35,#1f2230); color:var(--text); border-color:#3a3e4e}
+  .controls{display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0}
+  .grid{display:grid; gap:8px; padding:12px; background:var(--panel); border:1px dashed #2a2d37; border-radius:12px}
+  .grid.hours{grid-template-columns: repeat(auto-fill,minmax(70px,1fr))}
+  .grid.days{grid-template-columns: repeat(7,1fr)}
+  .grid.months{grid-template-columns: repeat(6,1fr)}
+  .grid.years{grid-template-columns: repeat(auto-fill,minmax(110px,1fr))}
+  .cell{background:#1b1d25; border:1px solid #2a2d37; padding:10px; border-radius:10px; display:flex; gap:8px; align-items:center; justify-content:space-between}
+  .cell strong{font-size:12px}
+  .cell label{display:flex; align-items:center; gap:8px; cursor:pointer; width:100%; justify-content:space-between}
+  .stats{display:grid; grid-template-columns: 260px 1fr; gap:16px; align-items:center}
+  @media (max-width: 720px){ .stats{grid-template-columns:1fr} }
+  .ring{width:220px; height:220px; position:relative; display:grid; place-items:center}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .center{position:absolute; text-align:center}
+  .ring .center .big{font-size:32px; font-weight:800}
+  .ring .center .small{font-size:12px; color:var(--muted)}
+  .bar{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+  .chip{font-size:12px; color:var(--muted); background:#1a1c22; border:1px solid #2b2f37; padding:6px 10px; border-radius:999px}
+  .foot{display:flex; gap:8px; justify-content:flex-end; margin-top:10px}
+  .sep{height:1px; background:#232633; margin:10px 0}
+</style>
+</head>
+<body>
+  <div class="app">
+    <!-- Lateral: Gestión de hábitos -->
+    <aside class="card side">
+      <h2 class="title">Hábitos</h2>
+      <div class="stack">
+        <div class="row">
+          <input id="newHabitName" type="text" placeholder="Ej. Tomar agua" />
+          <input id="newHabitColor" type="color" value="#ff7a00" style="width:52px; padding:6px" />
+          <button class="primary" id="addHabitBtn">Agregar</button>
+        </div>
+        <div class="row" style="gap:6px">
+          <button id="exportBtn">Exportar</button>
+          <label class="row" style="gap:6px">
+            <input id="importFile" type="file" accept="application/json" />
+            <span class="muted">Importar</span>
+          </label>
+          <button class="ghost" id="clearAllBtn" title="Borrar todo">Limpiar datos</button>
+        </div>
+      </div>
+      <div class="sep"></div>
+      <div id="habitList" class="habits"></div>
+      <p class="muted" style="margin-top:8px">
+        Tip: puedes crear varios hábitos y alternar su seguimiento con el selector superior.
+      </p>
+    </aside>
+
+    <!-- Principal -->
+    <main class="card content">
+      <div class="row" style="justify-content:space-between; align-items:center">
+        <div class="row" style="gap:10px; min-width:0">
+          <strong>Hábito activo:</strong>
+          <select id="habitSelect"></select>
+        </div>
+        <div class="bar" id="contextChips"></div>
+      </div>
+
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-view="hours">Horas</button>
+        <button class="tab" data-view="days">Días</button>
+        <button class="tab" data-view="months">Meses</button>
+        <button class="tab" data-view="years">Años</button>
+      </div>
+
+      <section class="stack">
+        <div class="controls" id="controls"></div>
+
+        <div class="stats">
+          <div class="ring">
+            <svg width="220" height="220" viewBox="0 0 220 220">
+              <!-- fondo -->
+              <circle cx="110" cy="110" r="94" stroke="#262936" stroke-width="20" fill="none"/>
+              <!-- progreso -->
+              <circle id="progressCircle" cx="110" cy="110" r="94" stroke="url(#grad)" stroke-width="20" stroke-linecap="round" fill="none" stroke-dasharray="0 999"/>
+              <defs>
+                <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#ff7a00"/>
+                  <stop offset="100%" stop-color="#ffb457"/>
+                </linearGradient>
+              </defs>
+            </svg>
+            <div class="center">
+              <div class="big"><span id="percent">0</span>%</div>
+              <div class="small" id="percentLabel">Avance</div>
+            </div>
+          </div>
+          <div>
+            <h3 style="margin:0 0 6px">Panel de chequeo</h3>
+            <div class="bar">
+              <button id="markAll" class="ok">Marcar todo</button>
+              <button id="unmarkAll" class="ghost">Limpiar</button>
+              <span class="chip" id="countChip">0 / 0</span>
+            </div>
+            <div id="grid" class="grid hours" style="margin-top:12px"></div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <span class="muted">Datos guardados en tu navegador (localStorage).</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+<script>
+(function(){
+  const $ = sel => document.querySelector(sel);
+  const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+  const LS_KEY = 'habitsTrackerV1';
+
+  const state = {
+    habits: [],
+    checks: { hours:{}, days:{}, months:{}, years:{} },
+    activeHabitId: null,
+    view: 'hours',
+    context: {} // {date:'YYYY-MM-DD'} | {month:'YYYY-MM'} | {year:YYYY}
+  };
+
+  /* ---------- Utilidades de fecha ---------- */
+  const pad2 = n => String(n).padStart(2,'0');
+  const today = new Date();
+  const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+  const fmtMonth = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}`;
+  const daysInMonth = (y,m) => new Date(y, m, 0).getDate(); // m=1..12
+  const monthName = (m) => ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"][m-1];
+
+  /* ---------- Persistencia ---------- */
+  function load(){
+    const raw = localStorage.getItem(LS_KEY);
+    if(raw){
+      try{
+        const data = JSON.parse(raw);
+        Object.assign(state, {habits: data.habits||[], checks: data.checks||state.checks, activeHabitId: data.activeHabitId||null});
+      }catch(e){ console.warn('JSON inválido, iniciando limpio'); }
+    }
+    if(state.habits.length===0){
+      const seed = {id: crypto.randomUUID(), name:"Hidratación", color:"#ff7a00"};
+      state.habits.push(seed);
+      state.activeHabitId = seed.id;
+    }else if(!state.activeHabitId){
+      state.activeHabitId = state.habits[0].id;
+    }
+    // context por defecto
+    state.view = 'hours';
+    state.context = {date: fmtDate(today)};
+    save();
+  }
+  function save(){
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      habits: state.habits,
+      checks: state.checks,
+      activeHabitId: state.activeHabitId
+    }));
+  }
+
+  /* ---------- UI: Hábitos ---------- */
+  function renderHabitList(){
+    const list = $("#habitList");
+    list.innerHTML = '';
+    state.habits.forEach(h=>{
+      const item = document.createElement('div');
+      item.className = 'habit-item';
+      item.innerHTML = `
+        <div class="habit-left">
+          <div class="swatch" style="background:${h.color}"></div>
+          <div class="habit-name">${h.name}</div>
+        </div>
+        <div class="habit-actions">
+          <button data-act="select" title="Activar">Usar</button>
+          <button data-act="rename">Renombrar</button>
+          <button data-act="color">Color</button>
+          <button class="danger" data-act="delete">Eliminar</button>
+        </div>
+      `;
+      item.querySelectorAll('button').forEach(b=>{
+        b.addEventListener('click', ()=>{
+          const act = b.getAttribute('data-act');
+          if(act==='select'){ state.activeHabitId = h.id; save(); syncHabitSelect(); renderAll(); }
+          if(act==='rename'){
+            const name = prompt('Nuevo nombre del hábito:', h.name);
+            if(name && name.trim()){ h.name = name.trim(); save(); renderHabitList(); syncHabitSelect(); renderChips(); }
+          }
+          if(act==='color'){
+            const col = prompt('Nuevo color (hex #RRGGBB):', h.color);
+            if(col && /^#([0-9a-f]{6}|[0-9a-f]{3})$/i.test(col)){ h.color = col; save(); renderHabitList(); renderProgress(); }
+            else if(col){ alert('Color inválido. Usa formato #RRGGBB'); }
+          }
+          if(act==='delete'){
+            if(confirm('¿Eliminar este hábito y todos sus registros?')){
+              state.habits = state.habits.filter(x=>x.id!==h.id);
+              // borrar checks
+              ['hours','days','months','years'].forEach(k=>{
+                if(state.checks[k][h.id]) delete state.checks[k][h.id];
+              });
+              if(state.habits.length===0){
+                const seed = {id: crypto.randomUUID(), name:"Nuevo hábito", color:"#ff7a00"};
+                state.habits.push(seed); state.activeHabitId = seed.id;
+              }else{
+                state.activeHabitId = state.habits[0].id;
+              }
+              save(); renderHabitList(); syncHabitSelect(); renderAll();
+            }
+          }
+        });
+      });
+      list.appendChild(item);
+    });
+  }
+  function syncHabitSelect(){
+    const sel = $("#habitSelect");
+    sel.innerHTML = state.habits.map(h=>`<option value="${h.id}" ${h.id===state.activeHabitId?'selected':''}>${h.name}</option>`).join('');
+  }
+
+  /* ---------- Tabs y controles ---------- */
+  function bindTabs(){
+    $$('#tabs .tab').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        $$('#tabs .tab').forEach(b=>b.classList.remove('active'));
+        btn.classList.add('active');
+        state.view = btn.dataset.view;
+        // reset context adecuado
+        if(state.view==='hours') state.context = {date: $('#dateInput')?.value || fmtDate(new Date())};
+        if(state.view==='days') state.context = {month: $('#monthInput')?.value || fmtMonth(new Date())};
+        if(state.view==='months') state.context = {year: Number($('#yearInput')?.value) || new Date().getFullYear()};
+        if(state.view==='years') state.context = {}; // libre
+        renderAll();
+      });
+    });
+  }
+
+  function renderControls(){
+    const c = $("#controls");
+    c.innerHTML = '';
+    if(state.view==='hours'){
+      const wrap = document.createElement('div');
+      wrap.className='row';
+      wrap.innerHTML = `
+        <label class="muted">Fecha:</label>
+        <input id="dateInput" type="date" value="${state.context.date||fmtDate(new Date())}">
+      `;
+      c.appendChild(wrap);
+      $('#dateInput').addEventListener('change', e=>{ state.context.date = e.target.value; renderAll(); });
+    }
+    if(state.view==='days'){
+      const wrap = document.createElement('div');
+      wrap.className='row';
+      wrap.innerHTML = `
+        <label class="muted">Mes:</label>
+        <input id="monthInput" type="month" value="${state.context.month||fmtMonth(new Date())}">
+      `;
+      c.appendChild(wrap);
+      $('#monthInput').addEventListener('change', e=>{ state.context.month = e.target.value; renderAll(); });
+    }
+    if(state.view==='months'){
+      const y = state.context.year || new Date().getFullYear();
+      const wrap = document.createElement('div');
+      wrap.className='row';
+      wrap.innerHTML = `
+        <label class="muted">Año:</label>
+        <input id="yearInput" type="number" min="1900" max="3000" step="1" value="${y}" style="width:120px">
+      `;
+      c.appendChild(wrap);
+      $('#yearInput').addEventListener('change', e=>{ state.context.year = Number(e.target.value); renderAll(); });
+    }
+    if(state.view==='years'){
+      const wrap = document.createElement('div');
+      wrap.className='row';
+      wrap.innerHTML = `
+        <button id="addYearBtn">Añadir año actual</button>
+        <span class="muted">Marca años cumplidos para el hábito.</span>
+      `;
+      c.appendChild(wrap);
+      $('#addYearBtn').addEventListener('click', ()=>{
+        const y = new Date().getFullYear();
+        // asegurar estructura
+        ensureYears();
+        const map = state.checks.years[state.activeHabitId] || {};
+        if(!(y in map)){ map[y] = false; }
+        state.checks.years[state.activeHabitId] = map;
+        save(); renderGrid();
+      });
+    }
+  }
+
+  function renderChips(){
+    const chips = $("#contextChips");
+    chips.innerHTML = '';
+    const habit = state.habits.find(h=>h.id===state.activeHabitId);
+    const chip = document.createElement('span');
+    chip.className='chip';
+    chip.style.borderColor = '#0000';
+    chip.style.background = habit ? habit.color : '#1a1c22';
+    chip.style.color = '#000';
+    chip.textContent = habit ? habit.name : 'Hábito';
+    chips.appendChild(chip);
+
+    let info = '';
+    if(state.view==='hours' && state.context.date) info = `Día ${state.context.date}`;
+    if(state.view==='days' && state.context.month){
+      const [y,m] = state.context.month.split('-').map(Number);
+      info = `${monthName(m)} ${y}`;
+    }
+    if(state.view==='months' && state.context.year) info = `Año ${state.context.year}`;
+    if(info){
+      const c2 = document.createElement('span');
+      c2.className='chip'; c2.textContent = info; chips.appendChild(c2);
+    }
+  }
+
+  /* ---------- Grid de casilleros ---------- */
+  function ensureHours(){
+    const id = state.activeHabitId;
+    state.checks.hours[id] ||= {};
+    const date = state.context.date || fmtDate(new Date());
+    const arr = state.checks.hours[id][date];
+    if(!arr || !Array.isArray(arr) || arr.length!==24){
+      state.checks.hours[id][date] = Array(24).fill(false);
+    }
+  }
+  function ensureDays(){
+    const id = state.activeHabitId;
+    state.checks.days[id] ||= {};
+    const month = state.context.month || fmtMonth(new Date());
+    const [y,m] = month.split('-').map(Number);
+    const dim = daysInMonth(y,m);
+    const map = state.checks.days[id][month] || {};
+    for(let d=1; d<=dim; d++) if(!(d in map)) map[d] = false;
+    // limpiar días extra si mes cambió
+    Object.keys(map).forEach(k=>{ if(Number(k)>dim) delete map[k]; });
+    state.checks.days[id][month] = map;
+  }
+  function ensureMonths(){
+    const id = state.activeHabitId;
+    state.checks.months[id] ||= {};
+    const year = state.context.year || new Date().getFullYear();
+    const map = state.checks.months[id][year] || {};
+    for(let m=1;m<=12;m++) if(!(m in map)) map[m] = false;
+    state.checks.months[id][year] = map;
+  }
+  function ensureYears(){
+    const id = state.activeHabitId;
+    state.checks.years[id] ||= {};
+  }
+
+  function renderGrid(){
+    const grid = $("#grid");
+    grid.className = 'grid ' + state.view;
+    grid.innerHTML = '';
+    const id = state.activeHabitId;
+
+    if(state.view==='hours'){
+      ensureHours();
+      const date = state.context.date;
+      const arr = state.checks.hours[id][date];
+      for(let h=0; h<24; h++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${pad2(h)}:00</strong>
+            <input type="checkbox" ${arr[h]?'checked':''} data-idx="${h}">
+          </label>`;
+        grid.appendChild(el);
+      }
+      grid.querySelectorAll('input[type="checkbox"]').forEach(ch=>{
+        ch.addEventListener('change', e=>{
+          const idx = Number(e.target.dataset.idx);
+          arr[idx] = !!e.target.checked;
+          save(); renderProgress();
+        });
+      });
+    }
+
+    if(state.view==='days'){
+      ensureDays();
+      const month = state.context.month;
+      const [y,m] = month.split('-').map(Number);
+      const dim = daysInMonth(y,m);
+      const map = state.checks.days[id][month];
+
+      // cabeceras de semana
+      const headers = ["L","M","X","J","V","S","D"];
+      headers.forEach(h=>{
+        const hd = document.createElement('div');
+        hd.className='cell';
+        hd.style.background='#171922';
+        hd.innerHTML = `<strong>${h}</strong>`;
+        grid.appendChild(hd);
+      });
+
+      // calcular offset del primer día
+      const firstDow = (new Date(y, m-1, 1).getDay()+6)%7; // 0=Lunes..6=Domingo
+      for(let i=0;i<firstDow;i++){
+        const e = document.createElement('div');
+        e.className='cell'; e.style.visibility='hidden';
+        grid.appendChild(e);
+      }
+
+      for(let d=1; d<=dim; d++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${d}</strong>
+            <input type="checkbox" ${map[d]?'checked':''} data-day="${d}">
+          </label>`;
+        grid.appendChild(el);
+      }
+      grid.querySelectorAll('input[type="checkbox"]').forEach(ch=>{
+        ch.addEventListener('change', e=>{
+          const day = Number(e.target.dataset.day);
+          map[day] = !!e.target.checked;
+          save(); renderProgress();
+        });
+      });
+    }
+
+    if(state.view==='months'){
+      ensureMonths();
+      const year = state.context.year;
+      const map = state.checks.months[id][year];
+      for(let m=1;m<=12;m++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${monthName(m)}</strong>
+            <input type="checkbox" ${map[m]?'checked':''} data-month="${m}">
+          </label>`;
+        grid.appendChild(el);
+      }
+      grid.querySelectorAll('input[type="checkbox"]').forEach(ch=>{
+        ch.addEventListener('change', e=>{
+          const mo = Number(e.target.dataset.month);
+          map[mo] = !!e.target.checked;
+          save(); renderProgress();
+        });
+      });
+    }
+
+    if(state.view==='years'){
+      ensureYears();
+      const map = state.checks.years[id];
+      const years = Object.keys(map).map(Number).sort((a,b)=>a-b);
+      if(years.length===0){
+        const hint = document.createElement('div');
+        hint.className='muted';
+        hint.textContent = 'No hay años agregados. Usa "Añadir año actual".';
+        grid.appendChild(hint);
+      }else{
+        years.forEach(y=>{
+          const el = document.createElement('div');
+          el.className='cell';
+          el.innerHTML = `
+            <label>
+              <strong>${y}</strong>
+              <input type="checkbox" ${map[y]?'checked':''} data-year="${y}">
+            </label>`;
+          grid.appendChild(el);
+        });
+        grid.querySelectorAll('input[type="checkbox"]').forEach(ch=>{
+          ch.addEventListener('change', e=>{
+            const y = Number(e.target.dataset.year);
+            map[y] = !!e.target.checked;
+            save(); renderProgress();
+          });
+        });
+      }
+    }
+
+    // acciones rápidas
+    $("#markAll").onclick = ()=>{
+      toggleAll(true);
+    };
+    $("#unmarkAll").onclick = ()=>{
+      toggleAll(false);
+    };
+
+    renderProgress();
+  }
+
+  function toggleAll(flag){
+    const id = state.activeHabitId;
+    if(state.view==='hours'){
+      ensureHours(); const arr = state.checks.hours[id][state.context.date]; arr.fill(flag);
+    }
+    if(state.view==='days'){
+      ensureDays(); const map = state.checks.days[id][state.context.month]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    if(state.view==='months'){
+      ensureMonths(); const map = state.checks.months[id][state.context.year]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    if(state.view==='years'){
+      ensureYears(); const map = state.checks.years[id]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    save(); renderGrid(); // re-render para actualizar checks y conteos
+  }
+
+  /* ---------- Progreso ---------- */
+  function renderProgress(){
+    let done=0, total=0;
+
+    const id = state.activeHabitId;
+    if(state.view==='hours'){
+      ensureHours();
+      const arr = state.checks.hours[id][state.context.date];
+      total = 24; done = arr.filter(Boolean).length;
+    }
+    if(state.view==='days'){
+      ensureDays();
+      const map = state.checks.days[id][state.context.month];
+      const vals = Object.values(map);
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+    if(state.view==='months'){
+      ensureMonths();
+      const map = state.checks.months[id][state.context.year];
+      const vals = Object.values(map);
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+    if(state.view==='years'){
+      ensureYears();
+      const vals = Object.values(state.checks.years[id]||{});
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+
+    const pct = total? Math.round(done*100/total) : 0;
+    $("#percent").textContent = pct;
+    $("#countChip").textContent = `${done} / ${total}`;
+
+    const circle = $("#progressCircle");
+    const r = 94;
+    const C = 2*Math.PI*r;
+    const filled = (pct/100)*C;
+    circle.setAttribute('stroke-dasharray', `${filled} ${C-filled}`);
+  }
+
+  /* ---------- Exportar / Importar / Limpiar ---------- */
+  function exportData(){
+    const data = JSON.stringify({habits: state.habits, checks: state.checks, activeHabitId: state.activeHabitId}, null, 2);
+    const blob = new Blob([data], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dt = new Date();
+    a.href = url;
+    a.download = `habitos_${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  }
+  function importData(file){
+    const fr = new FileReader();
+    fr.onload = () => {
+      try{
+        const json = JSON.parse(fr.result);
+        if(!json.habits || !json.checks) throw new Error('Formato inválido');
+        state.habits = json.habits;
+        state.checks = json.checks;
+        state.activeHabitId = json.activeHabitId || (state.habits[0]?.id);
+        save();
+        syncHabitSelect(); renderHabitList(); renderAll();
+      }catch(e){ alert('No se pudo importar: ' + e.message); }
+    };
+    fr.readAsText(file);
+  }
+  function clearAll(){
+    if(confirm('Esto borrará todos tus datos guardados. ¿Continuar?')){
+      localStorage.removeItem(LS_KEY);
+      state.habits = [];
+      state.checks = {hours:{},days:{},months:{},years:{}};
+      state.activeHabitId = null;
+      load(); renderHabitList(); syncHabitSelect(); renderAll();
+    }
+  }
+
+  /* ---------- Eventos globales ---------- */
+  function bindGlobal(){
+    $("#addHabitBtn").addEventListener('click', ()=>{
+      const name = $("#newHabitName").value.trim() || 'Nuevo hábito';
+      const color = $("#newHabitColor").value || '#ff7a00';
+      const h = {id: crypto.randomUUID(), name, color};
+      state.habits.push(h);
+      state.activeHabitId = h.id;
+      $("#newHabitName").value='';
+      save(); renderHabitList(); syncHabitSelect(); renderAll();
+    });
+    $("#habitSelect").addEventListener('change', (e)=>{
+      state.activeHabitId = e.target.value; save(); renderAll();
+    });
+    $("#exportBtn").addEventListener('click', exportData);
+    $("#importFile").addEventListener('change', (e)=>{ const f = e.target.files[0]; if(f) importData(f); e.target.value=''; });
+    $("#clearAllBtn").addEventListener('click', clearAll);
+  }
+
+  /* ---------- Render raíz ---------- */
+  function renderAll(){
+    renderControls();
+    renderChips();
+    renderGrid();
+  }
+
+  /* ---------- Init ---------- */
+  load();
+  renderHabitList();
+  syncHabitSelect();
+  bindTabs();
+  bindGlobal();
+  renderAll();
+})();
+</script>
+</body>
+</html>
