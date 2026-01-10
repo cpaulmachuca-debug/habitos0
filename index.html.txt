@@ -1,0 +1,716 @@
+<script>
+(function(){
+  const $ = sel => document.querySelector(sel);
+  const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+  const LS_KEY = 'habitsTrackerV2';
+  const SCHEMA_VERSION = 2;
+
+  const state = {
+    schemaVersion: SCHEMA_VERSION,
+    habits: [],
+    checks: { hours:{}, days:{}, months:{}, years:{} },
+    activeHabitId: null,
+    view: 'hours',
+    context: {}
+  };
+
+  /* ---------- Utilidades ---------- */
+  const pad2 = n => String(n).padStart(2,'0');
+  const safeUUID = () => (crypto?.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+
+  const today = new Date();
+  const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+  const fmtMonth = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}`;
+  const daysInMonth = (y,m) => new Date(y, m, 0).getDate(); // m=1..12
+  const monthName = (m) => ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"][m-1];
+
+  const getHabit = () => state.habits.find(h=>h.id===state.activeHabitId);
+
+  /* ---------- Migración / Persistencia ---------- */
+  function migrate(data){
+    // V1 -> V2: agrega schemaVersion + goal opcional en hábitos
+    if(!data || typeof data !== 'object') return null;
+    const out = {
+      schemaVersion: SCHEMA_VERSION,
+      habits: Array.isArray(data.habits) ? data.habits.map(h => ({...h, goal: Number.isFinite(h.goal) ? h.goal : 0 })) : [],
+      checks: data.checks || {hours:{},days:{},months:{},years:{}},
+      activeHabitId: data.activeHabitId || null
+    };
+    return out;
+  }
+
+  function load(){
+    const raw = localStorage.getItem(LS_KEY) || localStorage.getItem('habitsTrackerV1'); // soporte antiguo
+    if(raw){
+      try{
+        const parsed = JSON.parse(raw);
+        const data = migrate(parsed);
+        if(data){
+          state.habits = data.habits || [];
+          state.checks = data.checks || state.checks;
+          state.activeHabitId = data.activeHabitId || null;
+        }
+      }catch(e){
+        console.warn('JSON inválido, iniciando limpio');
+      }
+    }
+
+    if(state.habits.length===0){
+      const seed = {id: safeUUID(), name:"Hidratación", color:"#ff7a00", goal: 0};
+      state.habits.push(seed);
+      state.activeHabitId = seed.id;
+    }else if(!state.activeHabitId){
+      state.activeHabitId = state.habits[0].id;
+    }
+
+    state.view = 'hours';
+    state.context = {date: fmtDate(today)};
+    save();
+  }
+
+  function save(){
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      habits: state.habits,
+      checks: state.checks,
+      activeHabitId: state.activeHabitId
+    }));
+  }
+
+  /* ---------- UI helpers ---------- */
+  function setText(el, txt){ el.textContent = txt; }
+
+  function renderHabitList(){
+    const list = $("#habitList");
+    list.innerHTML = '';
+
+    state.habits.forEach(h=>{
+      const item = document.createElement('div');
+      item.className = 'habit-item';
+      item.dataset.id = h.id;
+
+      // textContent para evitar inyección
+      const left = document.createElement('div');
+      left.className = 'habit-left';
+
+      const sw = document.createElement('div');
+      sw.className = 'swatch';
+      sw.style.background = h.color;
+
+      const name = document.createElement('div');
+      name.className = 'habit-name';
+      setText(name, h.name);
+
+      left.appendChild(sw);
+      left.appendChild(name);
+
+      const actions = document.createElement('div');
+      actions.className = 'habit-actions';
+      actions.innerHTML = `
+        <button data-act="select" title="Activar">Usar</button>
+        <button data-act="edit">Editar</button>
+        <button class="danger" data-act="delete">Eliminar</button>
+      `;
+
+      item.appendChild(left);
+      item.appendChild(actions);
+      list.appendChild(item);
+    });
+  }
+
+  function syncHabitSelect(){
+    const sel = $("#habitSelect");
+    sel.innerHTML = '';
+    state.habits.forEach(h=>{
+      const opt = document.createElement('option');
+      opt.value = h.id;
+      opt.selected = (h.id===state.activeHabitId);
+      opt.textContent = h.name;
+      sel.appendChild(opt);
+    });
+  }
+
+  /* ---------- Tabs / Controles ---------- */
+  function bindTabs(){
+    $$('#tabs .tab').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        $$('#tabs .tab').forEach(b=>b.classList.remove('active'));
+        btn.classList.add('active');
+        state.view = btn.dataset.view;
+
+        if(state.view==='hours') state.context = {date: $('#dateInput')?.value || fmtDate(new Date())};
+        if(state.view==='days') state.context = {month: $('#monthInput')?.value || fmtMonth(new Date())};
+        if(state.view==='months') state.context = {year: Number($('#yearInput')?.value) || new Date().getFullYear()};
+        if(state.view==='years') state.context = {};
+
+        renderAll();
+      });
+    });
+  }
+
+  function renderControls(){
+    const c = $("#controls");
+    c.innerHTML = '';
+
+    if(state.view==='hours'){
+      c.innerHTML = `
+        <div class="row">
+          <label class="muted" for="dateInput">Fecha:</label>
+          <input id="dateInput" type="date" value="${state.context.date||fmtDate(new Date())}">
+        </div>`;
+      $('#dateInput').addEventListener('change', e=>{ state.context.date = e.target.value; renderAll(); });
+    }
+
+    if(state.view==='days'){
+      c.innerHTML = `
+        <div class="row">
+          <label class="muted" for="monthInput">Mes:</label>
+          <input id="monthInput" type="month" value="${state.context.month||fmtMonth(new Date())}">
+        </div>`;
+      $('#monthInput').addEventListener('change', e=>{ state.context.month = e.target.value; renderAll(); });
+    }
+
+    if(state.view==='months'){
+      const y = state.context.year || new Date().getFullYear();
+      c.innerHTML = `
+        <div class="row">
+          <label class="muted" for="yearInput">Año:</label>
+          <input id="yearInput" type="number" min="1900" max="3000" step="1" value="${y}" style="width:120px">
+        </div>`;
+      $('#yearInput').addEventListener('change', e=>{ state.context.year = Number(e.target.value); renderAll(); });
+    }
+
+    if(state.view==='years'){
+      c.innerHTML = `
+        <div class="row">
+          <button id="addYearBtn">Añadir año actual</button>
+          <span class="muted">Marca años cumplidos para el hábito.</span>
+        </div>`;
+      $('#addYearBtn').addEventListener('click', ()=>{
+        const y = new Date().getFullYear();
+        ensureYears();
+        const map = state.checks.years[state.activeHabitId] || {};
+        if(!(y in map)) map[y] = false;
+        state.checks.years[state.activeHabitId] = map;
+        save(); renderGrid(); renderProgressAndStreak();
+      });
+    }
+  }
+
+  function renderChips(){
+    const chips = $("#contextChips");
+    chips.innerHTML = '';
+
+    const habit = getHabit();
+    const chip = document.createElement('span');
+    chip.className='chip';
+    chip.style.background = habit ? habit.color : '#1a1c22';
+    chip.style.color = '#000';
+    chip.textContent = habit ? habit.name : 'Hábito';
+    chips.appendChild(chip);
+
+    let info = '';
+    if(state.view==='hours' && state.context.date) info = `Día ${state.context.date}`;
+    if(state.view==='days' && state.context.month){
+      const [y,m] = state.context.month.split('-').map(Number);
+      info = `${monthName(m)} ${y}`;
+    }
+    if(state.view==='months' && state.context.year) info = `Año ${state.context.year}`;
+    if(info){
+      const c2 = document.createElement('span');
+      c2.className='chip'; c2.textContent = info;
+      chips.appendChild(c2);
+    }
+
+    // chip de meta si existe
+    if(habit?.goal){
+      const cg = document.createElement('span');
+      cg.className='chip';
+      cg.textContent = `Meta: ${habit.goal}`;
+      chips.appendChild(cg);
+    }
+
+    // chip de racha
+    const streak = computeDailyStreak();
+    const cs = document.createElement('span');
+    cs.className='chip';
+    cs.textContent = `Racha: ${streak} 🔥`;
+    chips.appendChild(cs);
+  }
+
+  /* ---------- Estructuras ---------- */
+  function ensureHours(){
+    const id = state.activeHabitId;
+    state.checks.hours[id] ||= {};
+    const date = state.context.date || fmtDate(new Date());
+    const arr = state.checks.hours[id][date];
+    if(!arr || !Array.isArray(arr) || arr.length!==24){
+      state.checks.hours[id][date] = Array(24).fill(false);
+    }
+  }
+
+  function ensureDays(){
+    const id = state.activeHabitId;
+    state.checks.days[id] ||= {};
+    const month = state.context.month || fmtMonth(new Date());
+    const [y,m] = month.split('-').map(Number);
+    const dim = daysInMonth(y,m);
+    const map = state.checks.days[id][month] || {};
+    for(let d=1; d<=dim; d++) if(!(d in map)) map[d] = false;
+    Object.keys(map).forEach(k=>{ if(Number(k)>dim) delete map[k]; });
+    state.checks.days[id][month] = map;
+  }
+
+  function ensureMonths(){
+    const id = state.activeHabitId;
+    state.checks.months[id] ||= {};
+    const year = state.context.year || new Date().getFullYear();
+    const map = state.checks.months[id][year] || {};
+    for(let m=1;m<=12;m++) if(!(m in map)) map[m] = false;
+    state.checks.months[id][year] = map;
+  }
+
+  function ensureYears(){
+    const id = state.activeHabitId;
+    state.checks.years[id] ||= {};
+  }
+
+  /* ---------- Grid (con event delegation) ---------- */
+  function renderGrid(){
+    const grid = $("#grid");
+    grid.className = 'grid ' + state.view;
+    grid.innerHTML = '';
+
+    const id = state.activeHabitId;
+
+    if(state.view==='hours'){
+      ensureHours();
+      const date = state.context.date;
+      const arr = state.checks.hours[id][date];
+      for(let h=0; h<24; h++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${pad2(h)}:00</strong>
+            <input type="checkbox" ${arr[h]?'checked':''} data-idx="${h}">
+          </label>`;
+        grid.appendChild(el);
+      }
+    }
+
+    if(state.view==='days'){
+      ensureDays();
+      const month = state.context.month;
+      const [y,m] = month.split('-').map(Number);
+      const dim = daysInMonth(y,m);
+      const map = state.checks.days[id][month];
+
+      const headers = ["L","M","X","J","V","S","D"];
+      headers.forEach(h=>{
+        const hd = document.createElement('div');
+        hd.className='cell';
+        hd.style.background='#171922';
+        hd.innerHTML = `<strong>${h}</strong>`;
+        grid.appendChild(hd);
+      });
+
+      const firstDow = (new Date(y, m-1, 1).getDay()+6)%7;
+      for(let i=0;i<firstDow;i++){
+        const e = document.createElement('div');
+        e.className='cell'; e.style.visibility='hidden';
+        grid.appendChild(e);
+      }
+
+      for(let d=1; d<=dim; d++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${d}</strong>
+            <input type="checkbox" ${map[d]?'checked':''} data-day="${d}">
+          </label>`;
+        grid.appendChild(el);
+      }
+    }
+
+    if(state.view==='months'){
+      ensureMonths();
+      const year = state.context.year;
+      const map = state.checks.months[id][year];
+      for(let m=1;m<=12;m++){
+        const el = document.createElement('div');
+        el.className='cell';
+        el.innerHTML = `
+          <label>
+            <strong>${monthName(m)}</strong>
+            <input type="checkbox" ${map[m]?'checked':''} data-month="${m}">
+          </label>`;
+        grid.appendChild(el);
+      }
+    }
+
+    if(state.view==='years'){
+      ensureYears();
+      const map = state.checks.years[id];
+      const years = Object.keys(map).map(Number).sort((a,b)=>a-b);
+      if(years.length===0){
+        const hint = document.createElement('div');
+        hint.className='cell';
+        hint.style.justifyContent = 'center';
+        hint.innerHTML = `<span class="muted">No hay años agregados. Usa “Añadir año actual”.</span>`;
+        grid.appendChild(hint);
+      }else{
+        years.forEach(y=>{
+          const el = document.createElement('div');
+          el.className='cell';
+          el.innerHTML = `
+            <label>
+              <strong>${y}</strong>
+              <input type="checkbox" ${map[y]?'checked':''} data-year="${y}">
+            </label>`;
+          grid.appendChild(el);
+        });
+      }
+    }
+
+    renderProgressAndStreak();
+  }
+
+  // Un solo listener para todos los checks del grid
+  function bindGridDelegation(){
+    $("#grid").addEventListener('change', (e)=>{
+      const t = e.target;
+      if(!(t instanceof HTMLInputElement) || t.type!=='checkbox') return;
+
+      const id = state.activeHabitId;
+
+      if(t.dataset.idx !== undefined){
+        ensureHours();
+        const arr = state.checks.hours[id][state.context.date];
+        arr[Number(t.dataset.idx)] = t.checked;
+      }
+      if(t.dataset.day !== undefined){
+        ensureDays();
+        const map = state.checks.days[id][state.context.month];
+        map[Number(t.dataset.day)] = t.checked;
+      }
+      if(t.dataset.month !== undefined){
+        ensureMonths();
+        const map = state.checks.months[id][state.context.year];
+        map[Number(t.dataset.month)] = t.checked;
+      }
+      if(t.dataset.year !== undefined){
+        ensureYears();
+        const map = state.checks.years[id];
+        map[Number(t.dataset.year)] = t.checked;
+      }
+
+      save();
+      renderProgressAndStreak();
+      renderChips();
+    });
+  }
+
+  function toggleAll(flag){
+    const id = state.activeHabitId;
+    if(state.view==='hours'){
+      ensureHours(); state.checks.hours[id][state.context.date].fill(flag);
+    }
+    if(state.view==='days'){
+      ensureDays(); const map = state.checks.days[id][state.context.month]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    if(state.view==='months'){
+      ensureMonths(); const map = state.checks.months[id][state.context.year]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    if(state.view==='years'){
+      ensureYears(); const map = state.checks.years[id]; Object.keys(map).forEach(k=>map[k]=flag);
+    }
+    save();
+    renderGrid();
+    renderChips();
+  }
+
+  /* ---------- Progreso + Racha ---------- */
+  function renderProgressAndStreak(){
+    let done=0, total=0;
+    const id = state.activeHabitId;
+
+    if(state.view==='hours'){
+      ensureHours();
+      const arr = state.checks.hours[id][state.context.date];
+      total = 24; done = arr.filter(Boolean).length;
+    }
+    if(state.view==='days'){
+      ensureDays();
+      const map = state.checks.days[id][state.context.month];
+      const vals = Object.values(map);
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+    if(state.view==='months'){
+      ensureMonths();
+      const map = state.checks.months[id][state.context.year];
+      const vals = Object.values(map);
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+    if(state.view==='years'){
+      ensureYears();
+      const vals = Object.values(state.checks.years[id]||{});
+      total = vals.length; done = vals.filter(Boolean).length;
+    }
+
+    const pct = total ? Math.round(done*100/total) : 0;
+    $("#percent").textContent = pct;
+    $("#countChip").textContent = `${done} / ${total}`;
+
+    const circle = $("#progressCircle");
+    const r = 94;
+    const C = 2*Math.PI*r;
+    const filled = (pct/100)*C;
+    circle.setAttribute('stroke-dasharray', `${filled} ${C-filled}`);
+  }
+
+  // Racha basada en “Días” (si no hay data diaria, usa “Horas” como fallback)
+  function computeDailyStreak(){
+    const id = state.activeHabitId;
+    const now = new Date();
+
+    // Intento 1: days view data (por mes)
+    const daily = state.checks.days[id] || {};
+    const hasAnyDays = Object.keys(daily).length > 0;
+
+    let streak = 0;
+    for(;;){
+      const d = new Date(now);
+      d.setDate(now.getDate() - streak);
+
+      if(hasAnyDays){
+        const monthKey = fmtMonth(d);
+        const dayNum = d.getDate();
+        const map = daily[monthKey];
+        if(map && map[dayNum] === true) streak++;
+        else break;
+      }else{
+        // fallback: considera el día "cumplido" si en horas marcaste al menos 1 check
+        const dateKey = fmtDate(d);
+        const arr = (state.checks.hours[id]||{})[dateKey];
+        if(arr && arr.some(Boolean)) streak++;
+        else break;
+      }
+    }
+    return streak;
+  }
+
+  /* ---------- Modal de edición ---------- */
+  const habitModal = $("#habitModal");
+  const editHabitName = $("#editHabitName");
+  const editHabitColor = $("#editHabitColor");
+  const editHabitGoal = $("#editHabitGoal");
+  let editingHabitId = null;
+
+  function openEditHabit(id){
+    const h = state.habits.find(x=>x.id===id);
+    if(!h) return;
+    editingHabitId = id;
+    $("#habitModalTitle").textContent = 'Editar hábito';
+    editHabitName.value = h.name || '';
+    editHabitColor.value = h.color || '#ff7a00';
+    editHabitGoal.value = h.goal ? String(h.goal) : '';
+    habitModal.showModal();
+    editHabitName.focus();
+  }
+
+  function closeEditHabit(){
+    editingHabitId = null;
+    habitModal.close();
+  }
+
+  function bindHabitModal(){
+    $("#closeHabitModal").addEventListener('click', (e)=>{ e.preventDefault(); closeEditHabit(); });
+    $("#habitForm").addEventListener('submit', (e)=>{
+      e.preventDefault();
+      if(!editingHabitId) return;
+
+      const h = state.habits.find(x=>x.id===editingHabitId);
+      if(!h) return;
+
+      const name = editHabitName.value.trim();
+      if(!name) return;
+
+      h.name = name;
+      h.color = editHabitColor.value || h.color;
+      const g = Number(editHabitGoal.value);
+      h.goal = Number.isFinite(g) ? Math.max(0, Math.floor(g)) : 0;
+
+      save();
+      renderHabitList();
+      syncHabitSelect();
+      renderAll();
+      closeEditHabit();
+    });
+  }
+
+  /* ---------- Eventos globales ---------- */
+  function bindGlobal(){
+    $("#addHabitBtn").addEventListener('click', ()=>{
+      const name = $("#newHabitName").value.trim() || 'Nuevo hábito';
+      const color = $("#newHabitColor").value || '#ff7a00';
+      const h = {id: safeUUID(), name, color, goal: 0};
+      state.habits.push(h);
+      state.activeHabitId = h.id;
+      $("#newHabitName").value='';
+      save();
+      renderHabitList();
+      syncHabitSelect();
+      renderAll();
+    });
+
+    $("#habitSelect").addEventListener('change', (e)=>{
+      state.activeHabitId = e.target.value;
+      save();
+      renderAll();
+    });
+
+    // acciones lista hábitos (delegación)
+    $("#habitList").addEventListener('click', (e)=>{
+      const btn = e.target.closest('button');
+      if(!btn) return;
+
+      const item = e.target.closest('.habit-item');
+      const id = item?.dataset?.id;
+      if(!id) return;
+
+      const act = btn.dataset.act;
+
+      if(act==='select'){
+        state.activeHabitId = id;
+        save();
+        syncHabitSelect();
+        renderAll();
+      }
+
+      if(act==='edit'){
+        openEditHabit(id);
+      }
+
+      if(act==='delete'){
+        if(confirm('¿Eliminar este hábito y todos sus registros?')){
+          state.habits = state.habits.filter(x=>x.id!==id);
+          ['hours','days','months','years'].forEach(k=>{
+            if(state.checks[k][id]) delete state.checks[k][id];
+          });
+
+          if(state.habits.length===0){
+            const seed = {id: safeUUID(), name:"Nuevo hábito", color:"#ff7a00", goal: 0};
+            state.habits.push(seed);
+            state.activeHabitId = seed.id;
+          }else{
+            state.activeHabitId = state.habits[0].id;
+          }
+
+          save();
+          renderHabitList();
+          syncHabitSelect();
+          renderAll();
+        }
+      }
+    });
+
+    $("#exportBtn").addEventListener('click', exportData);
+    $("#importFile").addEventListener('change', (e)=>{
+      const f = e.target.files[0];
+      if(f) importData(f);
+      e.target.value='';
+    });
+
+    $("#clearAllBtn").addEventListener('click', clearAll);
+
+    $("#markAll").addEventListener('click', ()=>toggleAll(true));
+    $("#unmarkAll").addEventListener('click', ()=>toggleAll(false));
+
+    // atajo: Ctrl+K enfoca el input de hábito nuevo
+    document.addEventListener('keydown', (e)=>{
+      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k'){
+        e.preventDefault();
+        $("#newHabitName").focus();
+      }
+    });
+  }
+
+  /* ---------- Export / Import / Clear ---------- */
+  function exportData(){
+    const data = JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      habits: state.habits,
+      checks: state.checks,
+      activeHabitId: state.activeHabitId
+    }, null, 2);
+
+    const blob = new Blob([data], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dt = new Date();
+    a.href = url;
+    a.download = `habitos_${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function importData(file){
+    const fr = new FileReader();
+    fr.onload = () => {
+      try{
+        const json = JSON.parse(fr.result);
+        const data = migrate(json);
+        if(!data?.habits || !data?.checks) throw new Error('Formato inválido');
+
+        state.habits = data.habits;
+        state.checks = data.checks;
+        state.activeHabitId = data.activeHabitId || state.habits[0]?.id || null;
+
+        save();
+        syncHabitSelect();
+        renderHabitList();
+        renderAll();
+      }catch(e){
+        alert('No se pudo importar: ' + e.message);
+      }
+    };
+    fr.readAsText(file);
+  }
+
+  function clearAll(){
+    if(confirm('Esto borrará todos tus datos guardados. ¿Continuar?')){
+      localStorage.removeItem(LS_KEY);
+      localStorage.removeItem('habitsTrackerV1');
+      state.habits = [];
+      state.checks = {hours:{},days:{},months:{},years:{}};
+      state.activeHabitId = null;
+      load();
+      renderHabitList();
+      syncHabitSelect();
+      renderAll();
+    }
+  }
+
+  /* ---------- Render raíz ---------- */
+  function renderAll(){
+    renderControls();
+    renderChips();
+    renderGrid();
+  }
+
+  /* ---------- Init ---------- */
+  load();
+  renderHabitList();
+  syncHabitSelect();
+  bindTabs();
+  bindGridDelegation();
+  bindHabitModal();
+  bindGlobal();
+  renderAll();
+})();
+</script>
