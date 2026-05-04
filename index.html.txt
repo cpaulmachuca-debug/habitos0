@@ -1,716 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FormFlow — Creador de formularios</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#111827; --muted:#94a3b8; --text:#e5e7eb; --brand:#38bdf8; --ok:#22c55e; --border:#1f2937; }
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#020617,#0b1222);color:var(--text);font-family:Inter,system-ui,Arial}
+    .app{display:grid;grid-template-columns:280px 1fr 340px;min-height:100vh;gap:12px;padding:12px}
+    .card{background:var(--panel);border:1px solid var(--border);border-radius:14px}
+    .sidebar,.editor,.preview{padding:14px}
+    h1,h2,h3{margin:0 0 10px} h1{font-size:18px} h2{font-size:15px;color:var(--muted)}
+    .stack{display:flex;flex-direction:column;gap:8px} button,input,select,textarea{font:inherit}
+    button{border:1px solid #223047;background:#172033;color:var(--text);padding:8px 10px;border-radius:10px;cursor:pointer}
+    button.primary{background:linear-gradient(135deg,#0ea5e9,#38bdf8);color:#00131d;font-weight:700}
+    button.ok{background:linear-gradient(135deg,#16a34a,#22c55e);color:#041109;font-weight:700}
+    .tool{display:flex;justify-content:space-between;align-items:center;background:#0b1324;border:1px solid #1f314d;padding:8px;border-radius:10px}
+    .q-item{padding:10px;border:1px solid #233149;border-radius:12px;background:#0c1427}
+    .q-header{display:flex;justify-content:space-between;gap:8px;align-items:center}
+    .muted{color:var(--muted);font-size:12px}
+    input[type="text"],input[type="email"],select,textarea{width:100%;background:#0a1020;border:1px solid #27344d;color:var(--text);padding:8px;border-radius:9px}
+    .preview-wrap{max-height:70vh;overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+    .form-field{display:flex;flex-direction:column;gap:5px}
+    .badge{font-size:11px;color:#00131d;background:var(--brand);padding:2px 8px;border-radius:999px;font-weight:700}
+    .row{display:flex;gap:8px;align-items:center}
+    @media (max-width:1200px){.app{grid-template-columns:1fr}.preview{order:3}}
+  </style>
+</head>
+<body>
+<div class="app">
+  <aside class="card sidebar">
+    <h1>FormFlow</h1>
+    <h2>Campos disponibles</h2>
+    <div id="tools" class="stack"></div>
+    <hr style="border-color:#1f2937">
+    <div class="stack">
+      <label>Título</label>
+      <input id="formTitle" type="text" placeholder="Formulario de registro" />
+      <label>Descripción</label>
+      <textarea id="formDesc" rows="3" placeholder="Cuéntale al usuario para qué es este formulario"></textarea>
+      <button id="newForm">Nuevo formulario</button>
+      <button id="exportJson">Exportar JSON</button>
+      <label class="row"><input id="importJson" type="file" accept="application/json" /><span class="muted">Importar</span></label>
+    </div>
+  </aside>
+
+  <main class="card editor">
+    <div class="row" style="justify-content:space-between">
+      <h3>Constructor <span class="badge">Arriba → edición rápida</span></h3>
+      <div class="row">
+        <button id="save" class="ok">Guardar</button>
+        <button id="clear">Vaciar campos</button>
+      </div>
+    </div>
+    <p class="muted">Similar a Jotform: agrega preguntas, define requeridos y opciones, luego visualiza en vivo.</p>
+    <div id="questionList" class="stack"></div>
+  </main>
+
+  <section class="card preview">
+    <h3>Vista previa del formulario</h3>
+    <div id="previewTitle" style="font-size:18px;font-weight:700"></div>
+    <p id="previewDesc" class="muted"></p>
+    <form id="liveForm" class="preview-wrap"></form>
+    <button id="submitPreview" class="primary">Enviar respuesta</button>
+    <pre id="result" class="muted" style="white-space:pre-wrap"></pre>
+  </section>
+</div>
+
 <script>
-(function(){
-  const $ = sel => document.querySelector(sel);
-  const $$ = sel => Array.from(document.querySelectorAll(sel));
+(() => {
+  const LS_KEY = 'formflow_builder_v1';
+  const tools = [
+    { type:'text', label:'Texto corto' },
+    { type:'email', label:'Correo' },
+    { type:'textarea', label:'Texto largo' },
+    { type:'select', label:'Selección' },
+    { type:'checkbox', label:'Checkbox' }
+  ];
 
-  const LS_KEY = 'habitsTrackerV2';
-  const SCHEMA_VERSION = 2;
+  const state = { title:'', desc:'', questions:[] };
+  const $ = s => document.querySelector(s);
 
-  const state = {
-    schemaVersion: SCHEMA_VERSION,
-    habits: [],
-    checks: { hours:{}, days:{}, months:{}, years:{} },
-    activeHabitId: null,
-    view: 'hours',
-    context: {}
-  };
-
-  /* ---------- Utilidades ---------- */
-  const pad2 = n => String(n).padStart(2,'0');
-  const safeUUID = () => (crypto?.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-
-  const today = new Date();
-  const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
-  const fmtMonth = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}`;
-  const daysInMonth = (y,m) => new Date(y, m, 0).getDate(); // m=1..12
-  const monthName = (m) => ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"][m-1];
-
-  const getHabit = () => state.habits.find(h=>h.id===state.activeHabitId);
-
-  /* ---------- Migración / Persistencia ---------- */
-  function migrate(data){
-    // V1 -> V2: agrega schemaVersion + goal opcional en hábitos
-    if(!data || typeof data !== 'object') return null;
-    const out = {
-      schemaVersion: SCHEMA_VERSION,
-      habits: Array.isArray(data.habits) ? data.habits.map(h => ({...h, goal: Number.isFinite(h.goal) ? h.goal : 0 })) : [],
-      checks: data.checks || {hours:{},days:{},months:{},years:{}},
-      activeHabitId: data.activeHabitId || null
-    };
-    return out;
-  }
-
+  function uid(){ return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()+Math.random())); }
+  function save(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
   function load(){
-    const raw = localStorage.getItem(LS_KEY) || localStorage.getItem('habitsTrackerV1'); // soporte antiguo
-    if(raw){
-      try{
-        const parsed = JSON.parse(raw);
-        const data = migrate(parsed);
-        if(data){
-          state.habits = data.habits || [];
-          state.checks = data.checks || state.checks;
-          state.activeHabitId = data.activeHabitId || null;
-        }
-      }catch(e){
-        console.warn('JSON inválido, iniciando limpio');
-      }
-    }
-
-    if(state.habits.length===0){
-      const seed = {id: safeUUID(), name:"Hidratación", color:"#ff7a00", goal: 0};
-      state.habits.push(seed);
-      state.activeHabitId = seed.id;
-    }else if(!state.activeHabitId){
-      state.activeHabitId = state.habits[0].id;
-    }
-
-    state.view = 'hours';
-    state.context = {date: fmtDate(today)};
-    save();
+    const raw = localStorage.getItem(LS_KEY);
+    if(raw){ try{ Object.assign(state, JSON.parse(raw)); }catch(_){} }
+    if(!state.title) state.title = 'Formulario sin título';
   }
 
-  function save(){
-    localStorage.setItem(LS_KEY, JSON.stringify({
-      schemaVersion: SCHEMA_VERSION,
-      habits: state.habits,
-      checks: state.checks,
-      activeHabitId: state.activeHabitId
-    }));
+  function addQuestion(type){
+    state.questions.push({ id:uid(), type, label:'Nueva pregunta', required:false, options:'Opción 1, Opción 2' });
+    render();
   }
 
-  /* ---------- UI helpers ---------- */
-  function setText(el, txt){ el.textContent = txt; }
+  function removeQuestion(id){ state.questions = state.questions.filter(q => q.id !== id); render(); }
 
-  function renderHabitList(){
-    const list = $("#habitList");
-    list.innerHTML = '';
+  function renderTools(){
+    const wrap = $('#tools'); wrap.innerHTML='';
+    tools.forEach(t => {
+      const row = document.createElement('div'); row.className='tool';
+      row.innerHTML = `<span>${t.label}</span><button data-type="${t.type}">+ Añadir</button>`;
+      row.querySelector('button').addEventListener('click',() => addQuestion(t.type));
+      wrap.appendChild(row);
+    });
+  }
 
-    state.habits.forEach(h=>{
-      const item = document.createElement('div');
-      item.className = 'habit-item';
-      item.dataset.id = h.id;
-
-      // textContent para evitar inyección
-      const left = document.createElement('div');
-      left.className = 'habit-left';
-
-      const sw = document.createElement('div');
-      sw.className = 'swatch';
-      sw.style.background = h.color;
-
-      const name = document.createElement('div');
-      name.className = 'habit-name';
-      setText(name, h.name);
-
-      left.appendChild(sw);
-      left.appendChild(name);
-
-      const actions = document.createElement('div');
-      actions.className = 'habit-actions';
-      actions.innerHTML = `
-        <button data-act="select" title="Activar">Usar</button>
-        <button data-act="edit">Editar</button>
-        <button class="danger" data-act="delete">Eliminar</button>
+  function renderQuestions(){
+    const wrap = $('#questionList'); wrap.innerHTML='';
+    state.questions.forEach((q, i) => {
+      const div = document.createElement('div'); div.className='q-item';
+      div.innerHTML = `
+        <div class="q-header"><strong>${i+1}. ${q.type}</strong><button data-del="${q.id}">Eliminar</button></div>
+        <label class="muted">Etiqueta</label>
+        <input data-k="label" data-id="${q.id}" type="text" value="${q.label}">
+        <label class="row"><input data-k="required" data-id="${q.id}" type="checkbox" ${q.required?'checked':''}> <span class="muted">Requerido</span></label>
+        ${q.type==='select' ? '<label class="muted">Opciones (coma separada)</label><input data-k="options" data-id="'+q.id+'" type="text" value="'+q.options+'">' : ''}
       `;
-
-      item.appendChild(left);
-      item.appendChild(actions);
-      list.appendChild(item);
-    });
-  }
-
-  function syncHabitSelect(){
-    const sel = $("#habitSelect");
-    sel.innerHTML = '';
-    state.habits.forEach(h=>{
-      const opt = document.createElement('option');
-      opt.value = h.id;
-      opt.selected = (h.id===state.activeHabitId);
-      opt.textContent = h.name;
-      sel.appendChild(opt);
-    });
-  }
-
-  /* ---------- Tabs / Controles ---------- */
-  function bindTabs(){
-    $$('#tabs .tab').forEach(btn=>{
-      btn.addEventListener('click', ()=>{
-        $$('#tabs .tab').forEach(b=>b.classList.remove('active'));
-        btn.classList.add('active');
-        state.view = btn.dataset.view;
-
-        if(state.view==='hours') state.context = {date: $('#dateInput')?.value || fmtDate(new Date())};
-        if(state.view==='days') state.context = {month: $('#monthInput')?.value || fmtMonth(new Date())};
-        if(state.view==='months') state.context = {year: Number($('#yearInput')?.value) || new Date().getFullYear()};
-        if(state.view==='years') state.context = {};
-
-        renderAll();
-      });
-    });
-  }
-
-  function renderControls(){
-    const c = $("#controls");
-    c.innerHTML = '';
-
-    if(state.view==='hours'){
-      c.innerHTML = `
-        <div class="row">
-          <label class="muted" for="dateInput">Fecha:</label>
-          <input id="dateInput" type="date" value="${state.context.date||fmtDate(new Date())}">
-        </div>`;
-      $('#dateInput').addEventListener('change', e=>{ state.context.date = e.target.value; renderAll(); });
-    }
-
-    if(state.view==='days'){
-      c.innerHTML = `
-        <div class="row">
-          <label class="muted" for="monthInput">Mes:</label>
-          <input id="monthInput" type="month" value="${state.context.month||fmtMonth(new Date())}">
-        </div>`;
-      $('#monthInput').addEventListener('change', e=>{ state.context.month = e.target.value; renderAll(); });
-    }
-
-    if(state.view==='months'){
-      const y = state.context.year || new Date().getFullYear();
-      c.innerHTML = `
-        <div class="row">
-          <label class="muted" for="yearInput">Año:</label>
-          <input id="yearInput" type="number" min="1900" max="3000" step="1" value="${y}" style="width:120px">
-        </div>`;
-      $('#yearInput').addEventListener('change', e=>{ state.context.year = Number(e.target.value); renderAll(); });
-    }
-
-    if(state.view==='years'){
-      c.innerHTML = `
-        <div class="row">
-          <button id="addYearBtn">Añadir año actual</button>
-          <span class="muted">Marca años cumplidos para el hábito.</span>
-        </div>`;
-      $('#addYearBtn').addEventListener('click', ()=>{
-        const y = new Date().getFullYear();
-        ensureYears();
-        const map = state.checks.years[state.activeHabitId] || {};
-        if(!(y in map)) map[y] = false;
-        state.checks.years[state.activeHabitId] = map;
-        save(); renderGrid(); renderProgressAndStreak();
-      });
-    }
-  }
-
-  function renderChips(){
-    const chips = $("#contextChips");
-    chips.innerHTML = '';
-
-    const habit = getHabit();
-    const chip = document.createElement('span');
-    chip.className='chip';
-    chip.style.background = habit ? habit.color : '#1a1c22';
-    chip.style.color = '#000';
-    chip.textContent = habit ? habit.name : 'Hábito';
-    chips.appendChild(chip);
-
-    let info = '';
-    if(state.view==='hours' && state.context.date) info = `Día ${state.context.date}`;
-    if(state.view==='days' && state.context.month){
-      const [y,m] = state.context.month.split('-').map(Number);
-      info = `${monthName(m)} ${y}`;
-    }
-    if(state.view==='months' && state.context.year) info = `Año ${state.context.year}`;
-    if(info){
-      const c2 = document.createElement('span');
-      c2.className='chip'; c2.textContent = info;
-      chips.appendChild(c2);
-    }
-
-    // chip de meta si existe
-    if(habit?.goal){
-      const cg = document.createElement('span');
-      cg.className='chip';
-      cg.textContent = `Meta: ${habit.goal}`;
-      chips.appendChild(cg);
-    }
-
-    // chip de racha
-    const streak = computeDailyStreak();
-    const cs = document.createElement('span');
-    cs.className='chip';
-    cs.textContent = `Racha: ${streak} 🔥`;
-    chips.appendChild(cs);
-  }
-
-  /* ---------- Estructuras ---------- */
-  function ensureHours(){
-    const id = state.activeHabitId;
-    state.checks.hours[id] ||= {};
-    const date = state.context.date || fmtDate(new Date());
-    const arr = state.checks.hours[id][date];
-    if(!arr || !Array.isArray(arr) || arr.length!==24){
-      state.checks.hours[id][date] = Array(24).fill(false);
-    }
-  }
-
-  function ensureDays(){
-    const id = state.activeHabitId;
-    state.checks.days[id] ||= {};
-    const month = state.context.month || fmtMonth(new Date());
-    const [y,m] = month.split('-').map(Number);
-    const dim = daysInMonth(y,m);
-    const map = state.checks.days[id][month] || {};
-    for(let d=1; d<=dim; d++) if(!(d in map)) map[d] = false;
-    Object.keys(map).forEach(k=>{ if(Number(k)>dim) delete map[k]; });
-    state.checks.days[id][month] = map;
-  }
-
-  function ensureMonths(){
-    const id = state.activeHabitId;
-    state.checks.months[id] ||= {};
-    const year = state.context.year || new Date().getFullYear();
-    const map = state.checks.months[id][year] || {};
-    for(let m=1;m<=12;m++) if(!(m in map)) map[m] = false;
-    state.checks.months[id][year] = map;
-  }
-
-  function ensureYears(){
-    const id = state.activeHabitId;
-    state.checks.years[id] ||= {};
-  }
-
-  /* ---------- Grid (con event delegation) ---------- */
-  function renderGrid(){
-    const grid = $("#grid");
-    grid.className = 'grid ' + state.view;
-    grid.innerHTML = '';
-
-    const id = state.activeHabitId;
-
-    if(state.view==='hours'){
-      ensureHours();
-      const date = state.context.date;
-      const arr = state.checks.hours[id][date];
-      for(let h=0; h<24; h++){
-        const el = document.createElement('div');
-        el.className='cell';
-        el.innerHTML = `
-          <label>
-            <strong>${pad2(h)}:00</strong>
-            <input type="checkbox" ${arr[h]?'checked':''} data-idx="${h}">
-          </label>`;
-        grid.appendChild(el);
-      }
-    }
-
-    if(state.view==='days'){
-      ensureDays();
-      const month = state.context.month;
-      const [y,m] = month.split('-').map(Number);
-      const dim = daysInMonth(y,m);
-      const map = state.checks.days[id][month];
-
-      const headers = ["L","M","X","J","V","S","D"];
-      headers.forEach(h=>{
-        const hd = document.createElement('div');
-        hd.className='cell';
-        hd.style.background='#171922';
-        hd.innerHTML = `<strong>${h}</strong>`;
-        grid.appendChild(hd);
-      });
-
-      const firstDow = (new Date(y, m-1, 1).getDay()+6)%7;
-      for(let i=0;i<firstDow;i++){
-        const e = document.createElement('div');
-        e.className='cell'; e.style.visibility='hidden';
-        grid.appendChild(e);
-      }
-
-      for(let d=1; d<=dim; d++){
-        const el = document.createElement('div');
-        el.className='cell';
-        el.innerHTML = `
-          <label>
-            <strong>${d}</strong>
-            <input type="checkbox" ${map[d]?'checked':''} data-day="${d}">
-          </label>`;
-        grid.appendChild(el);
-      }
-    }
-
-    if(state.view==='months'){
-      ensureMonths();
-      const year = state.context.year;
-      const map = state.checks.months[id][year];
-      for(let m=1;m<=12;m++){
-        const el = document.createElement('div');
-        el.className='cell';
-        el.innerHTML = `
-          <label>
-            <strong>${monthName(m)}</strong>
-            <input type="checkbox" ${map[m]?'checked':''} data-month="${m}">
-          </label>`;
-        grid.appendChild(el);
-      }
-    }
-
-    if(state.view==='years'){
-      ensureYears();
-      const map = state.checks.years[id];
-      const years = Object.keys(map).map(Number).sort((a,b)=>a-b);
-      if(years.length===0){
-        const hint = document.createElement('div');
-        hint.className='cell';
-        hint.style.justifyContent = 'center';
-        hint.innerHTML = `<span class="muted">No hay años agregados. Usa “Añadir año actual”.</span>`;
-        grid.appendChild(hint);
-      }else{
-        years.forEach(y=>{
-          const el = document.createElement('div');
-          el.className='cell';
-          el.innerHTML = `
-            <label>
-              <strong>${y}</strong>
-              <input type="checkbox" ${map[y]?'checked':''} data-year="${y}">
-            </label>`;
-          grid.appendChild(el);
+      div.querySelector('[data-del]').addEventListener('click',()=>removeQuestion(q.id));
+      div.querySelectorAll('[data-k]').forEach(el=>{
+        el.addEventListener('input', e => {
+          const item = state.questions.find(x=>x.id===q.id);
+          if(!item) return;
+          const key = e.target.dataset.k;
+          item[key] = (key==='required') ? e.target.checked : e.target.value;
+          renderPreview();
         });
-      }
-    }
-
-    renderProgressAndStreak();
-  }
-
-  // Un solo listener para todos los checks del grid
-  function bindGridDelegation(){
-    $("#grid").addEventListener('change', (e)=>{
-      const t = e.target;
-      if(!(t instanceof HTMLInputElement) || t.type!=='checkbox') return;
-
-      const id = state.activeHabitId;
-
-      if(t.dataset.idx !== undefined){
-        ensureHours();
-        const arr = state.checks.hours[id][state.context.date];
-        arr[Number(t.dataset.idx)] = t.checked;
-      }
-      if(t.dataset.day !== undefined){
-        ensureDays();
-        const map = state.checks.days[id][state.context.month];
-        map[Number(t.dataset.day)] = t.checked;
-      }
-      if(t.dataset.month !== undefined){
-        ensureMonths();
-        const map = state.checks.months[id][state.context.year];
-        map[Number(t.dataset.month)] = t.checked;
-      }
-      if(t.dataset.year !== undefined){
-        ensureYears();
-        const map = state.checks.years[id];
-        map[Number(t.dataset.year)] = t.checked;
-      }
-
-      save();
-      renderProgressAndStreak();
-      renderChips();
+      });
+      wrap.appendChild(div);
     });
   }
 
-  function toggleAll(flag){
-    const id = state.activeHabitId;
-    if(state.view==='hours'){
-      ensureHours(); state.checks.hours[id][state.context.date].fill(flag);
-    }
-    if(state.view==='days'){
-      ensureDays(); const map = state.checks.days[id][state.context.month]; Object.keys(map).forEach(k=>map[k]=flag);
-    }
-    if(state.view==='months'){
-      ensureMonths(); const map = state.checks.months[id][state.context.year]; Object.keys(map).forEach(k=>map[k]=flag);
-    }
-    if(state.view==='years'){
-      ensureYears(); const map = state.checks.years[id]; Object.keys(map).forEach(k=>map[k]=flag);
-    }
-    save();
-    renderGrid();
-    renderChips();
-  }
-
-  /* ---------- Progreso + Racha ---------- */
-  function renderProgressAndStreak(){
-    let done=0, total=0;
-    const id = state.activeHabitId;
-
-    if(state.view==='hours'){
-      ensureHours();
-      const arr = state.checks.hours[id][state.context.date];
-      total = 24; done = arr.filter(Boolean).length;
-    }
-    if(state.view==='days'){
-      ensureDays();
-      const map = state.checks.days[id][state.context.month];
-      const vals = Object.values(map);
-      total = vals.length; done = vals.filter(Boolean).length;
-    }
-    if(state.view==='months'){
-      ensureMonths();
-      const map = state.checks.months[id][state.context.year];
-      const vals = Object.values(map);
-      total = vals.length; done = vals.filter(Boolean).length;
-    }
-    if(state.view==='years'){
-      ensureYears();
-      const vals = Object.values(state.checks.years[id]||{});
-      total = vals.length; done = vals.filter(Boolean).length;
-    }
-
-    const pct = total ? Math.round(done*100/total) : 0;
-    $("#percent").textContent = pct;
-    $("#countChip").textContent = `${done} / ${total}`;
-
-    const circle = $("#progressCircle");
-    const r = 94;
-    const C = 2*Math.PI*r;
-    const filled = (pct/100)*C;
-    circle.setAttribute('stroke-dasharray', `${filled} ${C-filled}`);
-  }
-
-  // Racha basada en “Días” (si no hay data diaria, usa “Horas” como fallback)
-  function computeDailyStreak(){
-    const id = state.activeHabitId;
-    const now = new Date();
-
-    // Intento 1: days view data (por mes)
-    const daily = state.checks.days[id] || {};
-    const hasAnyDays = Object.keys(daily).length > 0;
-
-    let streak = 0;
-    for(;;){
-      const d = new Date(now);
-      d.setDate(now.getDate() - streak);
-
-      if(hasAnyDays){
-        const monthKey = fmtMonth(d);
-        const dayNum = d.getDate();
-        const map = daily[monthKey];
-        if(map && map[dayNum] === true) streak++;
-        else break;
-      }else{
-        // fallback: considera el día "cumplido" si en horas marcaste al menos 1 check
-        const dateKey = fmtDate(d);
-        const arr = (state.checks.hours[id]||{})[dateKey];
-        if(arr && arr.some(Boolean)) streak++;
-        else break;
+  function renderPreview(){
+    $('#previewTitle').textContent = state.title;
+    $('#previewDesc').textContent = state.desc;
+    const form = $('#liveForm'); form.innerHTML='';
+    state.questions.forEach(q => {
+      const f = document.createElement('div'); f.className='form-field';
+      const req = q.required ? ' *' : '';
+      if(q.type === 'checkbox'){
+        f.innerHTML = `<label><input type="checkbox" name="${q.id}" ${q.required?'required':''}> ${q.label}${req}</label>`;
+      } else if(q.type === 'textarea'){
+        f.innerHTML = `<label>${q.label}${req}</label><textarea name="${q.id}" ${q.required?'required':''}></textarea>`;
+      } else if(q.type === 'select'){
+        const opts = (q.options || '').split(',').map(s=>s.trim()).filter(Boolean).map(o=>`<option>${o}</option>`).join('');
+        f.innerHTML = `<label>${q.label}${req}</label><select name="${q.id}" ${q.required?'required':''}><option value="">Selecciona...</option>${opts}</select>`;
+      } else {
+        f.innerHTML = `<label>${q.label}${req}</label><input type="${q.type}" name="${q.id}" ${q.required?'required':''}>`;
       }
-    }
-    return streak;
-  }
-
-  /* ---------- Modal de edición ---------- */
-  const habitModal = $("#habitModal");
-  const editHabitName = $("#editHabitName");
-  const editHabitColor = $("#editHabitColor");
-  const editHabitGoal = $("#editHabitGoal");
-  let editingHabitId = null;
-
-  function openEditHabit(id){
-    const h = state.habits.find(x=>x.id===id);
-    if(!h) return;
-    editingHabitId = id;
-    $("#habitModalTitle").textContent = 'Editar hábito';
-    editHabitName.value = h.name || '';
-    editHabitColor.value = h.color || '#ff7a00';
-    editHabitGoal.value = h.goal ? String(h.goal) : '';
-    habitModal.showModal();
-    editHabitName.focus();
-  }
-
-  function closeEditHabit(){
-    editingHabitId = null;
-    habitModal.close();
-  }
-
-  function bindHabitModal(){
-    $("#closeHabitModal").addEventListener('click', (e)=>{ e.preventDefault(); closeEditHabit(); });
-    $("#habitForm").addEventListener('submit', (e)=>{
-      e.preventDefault();
-      if(!editingHabitId) return;
-
-      const h = state.habits.find(x=>x.id===editingHabitId);
-      if(!h) return;
-
-      const name = editHabitName.value.trim();
-      if(!name) return;
-
-      h.name = name;
-      h.color = editHabitColor.value || h.color;
-      const g = Number(editHabitGoal.value);
-      h.goal = Number.isFinite(g) ? Math.max(0, Math.floor(g)) : 0;
-
-      save();
-      renderHabitList();
-      syncHabitSelect();
-      renderAll();
-      closeEditHabit();
+      form.appendChild(f);
     });
   }
 
-  /* ---------- Eventos globales ---------- */
-  function bindGlobal(){
-    $("#addHabitBtn").addEventListener('click', ()=>{
-      const name = $("#newHabitName").value.trim() || 'Nuevo hábito';
-      const color = $("#newHabitColor").value || '#ff7a00';
-      const h = {id: safeUUID(), name, color, goal: 0};
-      state.habits.push(h);
-      state.activeHabitId = h.id;
-      $("#newHabitName").value='';
-      save();
-      renderHabitList();
-      syncHabitSelect();
-      renderAll();
-    });
-
-    $("#habitSelect").addEventListener('change', (e)=>{
-      state.activeHabitId = e.target.value;
-      save();
-      renderAll();
-    });
-
-    // acciones lista hábitos (delegación)
-    $("#habitList").addEventListener('click', (e)=>{
-      const btn = e.target.closest('button');
-      if(!btn) return;
-
-      const item = e.target.closest('.habit-item');
-      const id = item?.dataset?.id;
-      if(!id) return;
-
-      const act = btn.dataset.act;
-
-      if(act==='select'){
-        state.activeHabitId = id;
-        save();
-        syncHabitSelect();
-        renderAll();
-      }
-
-      if(act==='edit'){
-        openEditHabit(id);
-      }
-
-      if(act==='delete'){
-        if(confirm('¿Eliminar este hábito y todos sus registros?')){
-          state.habits = state.habits.filter(x=>x.id!==id);
-          ['hours','days','months','years'].forEach(k=>{
-            if(state.checks[k][id]) delete state.checks[k][id];
-          });
-
-          if(state.habits.length===0){
-            const seed = {id: safeUUID(), name:"Nuevo hábito", color:"#ff7a00", goal: 0};
-            state.habits.push(seed);
-            state.activeHabitId = seed.id;
-          }else{
-            state.activeHabitId = state.habits[0].id;
-          }
-
-          save();
-          renderHabitList();
-          syncHabitSelect();
-          renderAll();
-        }
-      }
-    });
-
-    $("#exportBtn").addEventListener('click', exportData);
-    $("#importFile").addEventListener('change', (e)=>{
-      const f = e.target.files[0];
-      if(f) importData(f);
-      e.target.value='';
-    });
-
-    $("#clearAllBtn").addEventListener('click', clearAll);
-
-    $("#markAll").addEventListener('click', ()=>toggleAll(true));
-    $("#unmarkAll").addEventListener('click', ()=>toggleAll(false));
-
-    // atajo: Ctrl+K enfoca el input de hábito nuevo
-    document.addEventListener('keydown', (e)=>{
-      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k'){
-        e.preventDefault();
-        $("#newHabitName").focus();
-      }
-    });
+  function render(){
+    $('#formTitle').value = state.title;
+    $('#formDesc').value = state.desc;
+    renderTools(); renderQuestions(); renderPreview(); save();
   }
 
-  /* ---------- Export / Import / Clear ---------- */
-  function exportData(){
-    const data = JSON.stringify({
-      schemaVersion: SCHEMA_VERSION,
-      habits: state.habits,
-      checks: state.checks,
-      activeHabitId: state.activeHabitId
-    }, null, 2);
+  $('#formTitle').addEventListener('input', e => { state.title = e.target.value; renderPreview(); save(); });
+  $('#formDesc').addEventListener('input', e => { state.desc = e.target.value; renderPreview(); save(); });
+  $('#newForm').addEventListener('click', () => { state.title='Formulario sin título'; state.desc=''; state.questions=[]; render(); });
+  $('#save').addEventListener('click', () => { save(); alert('Formulario guardado localmente.'); });
+  $('#clear').addEventListener('click', () => {
+    document.querySelectorAll('#liveForm input, #liveForm textarea, #liveForm select').forEach(el => {
+      if(el.type==='checkbox') el.checked = false; else el.value = '';
+    });
+  });
 
-    const blob = new Blob([data], {type:'application/json'});
-    const url = URL.createObjectURL(blob);
+  $('#exportJson').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type:'application/json' });
     const a = document.createElement('a');
-    const dt = new Date();
-    a.href = url;
-    a.download = `habitos_${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
+    a.href = URL.createObjectURL(blob); a.download = 'formflow.json'; a.click();
+    URL.revokeObjectURL(a.href);
+  });
 
-  function importData(file){
-    const fr = new FileReader();
-    fr.onload = () => {
-      try{
-        const json = JSON.parse(fr.result);
-        const data = migrate(json);
-        if(!data?.habits || !data?.checks) throw new Error('Formato inválido');
+  $('#importJson').addEventListener('change', async e => {
+    const f = e.target.files?.[0]; if(!f) return;
+    try{ Object.assign(state, JSON.parse(await f.text())); render(); }
+    catch(_){ alert('JSON inválido'); }
+  });
 
-        state.habits = data.habits;
-        state.checks = data.checks;
-        state.activeHabitId = data.activeHabitId || state.habits[0]?.id || null;
+  $('#submitPreview').addEventListener('click', () => {
+    const form = $('#liveForm');
+    if(!form.reportValidity()) return;
+    const data = {};
+    state.questions.forEach(q => {
+      const el = form.querySelector(`[name="${q.id}"]`);
+      data[q.label] = (q.type==='checkbox') ? !!el.checked : el.value;
+    });
+    $('#result').textContent = JSON.stringify(data, null, 2);
+  });
 
-        save();
-        syncHabitSelect();
-        renderHabitList();
-        renderAll();
-      }catch(e){
-        alert('No se pudo importar: ' + e.message);
-      }
-    };
-    fr.readAsText(file);
-  }
-
-  function clearAll(){
-    if(confirm('Esto borrará todos tus datos guardados. ¿Continuar?')){
-      localStorage.removeItem(LS_KEY);
-      localStorage.removeItem('habitsTrackerV1');
-      state.habits = [];
-      state.checks = {hours:{},days:{},months:{},years:{}};
-      state.activeHabitId = null;
-      load();
-      renderHabitList();
-      syncHabitSelect();
-      renderAll();
-    }
-  }
-
-  /* ---------- Render raíz ---------- */
-  function renderAll(){
-    renderControls();
-    renderChips();
-    renderGrid();
-  }
-
-  /* ---------- Init ---------- */
-  load();
-  renderHabitList();
-  syncHabitSelect();
-  bindTabs();
-  bindGridDelegation();
-  bindHabitModal();
-  bindGlobal();
-  renderAll();
+  load(); render();
 })();
 </script>
+</body>
+</html>
